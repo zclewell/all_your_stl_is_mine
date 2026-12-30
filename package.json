@@ -1,0 +1,22 @@
+{
+  "name": "all-your-stl-is-mine",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-browser 3D model stream auditor with an isolated, platform-agnostic processing core.",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:chrome": "node scripts/build.mjs chrome",
+    "build:firefox": "node scripts/build.mjs firefox",
+    "build:safari": "node scripts/build.mjs safari",
+    "test": "node --test packages/core/test/*.test.js packages/adapters/test/*.test.js packages/wasm-geometry/test/*.test.js",
+    "check": "npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

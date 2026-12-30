@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Model Preview — All Your STL Are Mine</title>
+  <link rel="icon" type="image/png" href="assets/icon-16.png">
+  <link rel="stylesheet" href="preview.css">
+</head>
+
+<body>
+  <div id="loading" role="status" aria-live="polite">
+    <div class="spinner"></div>
+    <div id="loadingText">Loading Model...</div>
+  </div>
+
+  <div id="error" class="hidden" role="alert">
+    <div class="error-icon" aria-hidden="true">!</div>
+    <div id="errorTitle" class="error-title">Unable to preview model</div>
+    <div id="errorText" class="error-detail"></div>
+    <div class="error-actions">
+      <button id="errorDownloadBtn" class="hud-btn primary-btn hidden" type="button">Download File</button>
+    </div>
+  </div>
+
+  <header class="hud-top">
+    <div id="info" class="hud-panel">
+      <div class="info-row">
+        <span id="fileName">Unknown File</span>
+        <span id="fileType"></span>
+      </div>
+      <div id="meshStats" class="mesh-stats"></div>
+    </div>
+
+    <div class="hud-controls">
+      <button id="resetViewBtn" class="hud-btn" type="button" title="Reset camera view">Reset View</button>
+      <button id="wireframeBtn" class="hud-btn" type="button" aria-pressed="false" title="Toggle wireframe">Wireframe</button>
+      <button id="autoRotateBtn" class="hud-btn" type="button" aria-pressed="false" title="Toggle auto-rotate">Auto-Rotate</button>
+      <button id="exportStlBtn" class="hud-btn hidden" type="button" title="Export loaded geometry as Binary STL (WASM)">Export STL</button>
+      <button id="downloadBtn" class="hud-btn primary-btn" type="button" title="Download original 3D file">Download</button>
+    </div>
+  </header>
+
+  <canvas id="canvas"></canvas>
+
+  <script src="lib/three.min.js"></script>
+  <script src="lib/OrbitControls.js"></script>
+  <script src="lib/GLTFLoader.js"></script>
+  <script src="lib/STLLoader.js"></script>
+  <script src="lib/OBJLoader.js"></script>
+  <script type="module" src="preview.js"></script>
+</body>
+
+</html>
