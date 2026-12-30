@@ -43,7 +43,7 @@ describe('formats', () => {
     assert.equal(isPreviewableFormat('.glb'), true);
     assert.equal(isPreviewableFormat('.gltf'), true);
     assert.equal(isPreviewableFormat('.obj'), true);
-    assert.equal(isPreviewableFormat('.3mf'), false);
+    assert.equal(isPreviewableFormat('.3mf'), true);
     assert.equal(isPreviewableFormat('.fbx'), false);
     assert.equal(isPreviewableFormat('.usdz'), false);
   });

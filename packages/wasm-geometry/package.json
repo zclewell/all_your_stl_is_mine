@@ -1,0 +1,10 @@
+{
+  "name": "@all-your-stl-is-mine/wasm-geometry",
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Zero-dependency C11 -> WebAssembly 3D geometry parser (Binary/ASCII STL, OBJ, 3MF) and Binary STL exporter.",
+  "exports": {
+    ".": "./src/index.js",
+    "./zip-3mf": "./src/zip-3mf.js"
+  }
+}

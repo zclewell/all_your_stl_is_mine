@@ -149,6 +149,21 @@ function validateBundle(target, outDir) {
     }
   }
 
+  // Verify WASM geometry binary exists and starts with valid WebAssembly magic (\0asm)
+  const wasmPath = path.join(outDir, 'wasm', 'geometry.wasm');
+  if (!fs.existsSync(wasmPath)) {
+    throw new Error(`[${target}] Missing compiled WebAssembly binary: wasm/geometry.wasm`);
+  }
+  const wasmHeader = fs.readFileSync(wasmPath).subarray(0, 4);
+  if (
+    wasmHeader[0] !== 0x00 ||
+    wasmHeader[1] !== 0x61 ||
+    wasmHeader[2] !== 0x73 ||
+    wasmHeader[3] !== 0x6d
+  ) {
+    throw new Error(`[${target}] Invalid WebAssembly binary header in wasm/geometry.wasm`);
+  }
+
   return { target, version: manifest.version, jsCount: jsFiles.length };
 }
 
@@ -167,16 +182,32 @@ export function buildTarget(target) {
   // 2. Shared WebExtension adapter bridge
   copyDirContents(path.join(ROOT, 'packages/adapters/webextension'), path.join(outDir, 'adapter'));
 
-  // 3. Shared UI (popup, preview, vendor Three.js libs, PNG icons)
+  // 3. Lazy-loaded WebAssembly geometry engine (only loaded in preview Web Worker)
+  const wasmOutDir = path.join(outDir, 'wasm');
+  fs.mkdirSync(wasmOutDir, { recursive: true });
+  fs.copyFileSync(
+    path.join(ROOT, 'packages/wasm-geometry/src/index.js'),
+    path.join(wasmOutDir, 'index.js')
+  );
+  fs.copyFileSync(
+    path.join(ROOT, 'packages/wasm-geometry/src/zip-3mf.js'),
+    path.join(wasmOutDir, 'zip-3mf.js')
+  );
+  fs.copyFileSync(
+    path.join(ROOT, 'packages/wasm-geometry/dist/geometry.wasm'),
+    path.join(wasmOutDir, 'geometry.wasm')
+  );
+
+  // 4. Shared UI (popup, preview, worker, vendor Three.js libs, PNG icons)
   copyDirContents(path.join(ROOT, 'packages/extension-ui/popup'), outDir);
   copyDirContents(path.join(ROOT, 'packages/extension-ui/preview'), outDir);
   copyDirContents(path.join(ROOT, 'packages/extension-ui/lib'), path.join(outDir, 'lib'));
   copyDirContents(path.join(ROOT, 'packages/extension-ui/assets'), path.join(outDir, 'assets'));
 
-  // 4. Cross-browser classic IIFE content script for in-viewport 3D download overlay
+  // 5. Cross-browser classic IIFE content script for in-viewport 3D download overlay
   fs.writeFileSync(path.join(outDir, 'content-script.js'), buildContentScriptBundle(), 'utf8');
 
-  // 5. Browser-specific manifest and background entrypoint
+  // 6. Browser-specific manifest and background entrypoint
   copyDirContents(path.join(ROOT, `packages/adapters/${target}`), outDir);
 
   return validateBundle(target, outDir);

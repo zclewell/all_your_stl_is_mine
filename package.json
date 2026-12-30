@@ -9,10 +9,11 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
     "build:chrome": "node scripts/build.mjs chrome",
     "build:firefox": "node scripts/build.mjs firefox",
     "build:safari": "node scripts/build.mjs safari",
-    "test": "node --test packages/core/test/*.test.js packages/adapters/test/*.test.js",
+    "test": "node --test packages/core/test/*.test.js packages/adapters/test/*.test.js packages/wasm-geometry/test/*.test.js",
     "check": "npm test && npm run build"
   },
   "engines": {

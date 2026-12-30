@@ -1,6 +1,7 @@
 // packages/extension-ui/preview/preview.js
-// Fixed 3D preview renderer with proper bounding-box normalization, streaming progress,
-// visibility-aware on-demand rendering, accurate diagnostics, and WebGL disposal.
+// 3D preview renderer powered by a lazy Web Worker + WebAssembly geometry engine
+// (STL, OBJ, 3MF parsing + Binary STL export), with fixed normalization math,
+// demand-driven rendering, and full WebGL resource disposal.
 
 import {
   deriveFilename,
@@ -8,6 +9,7 @@ import {
   isPreviewableFormat,
   isPreviewableUrl,
   normalizeExtension,
+  sanitizeFilename,
   sniffModelFormat
 } from './core/index.js';
 import { createWebExtensionUIAdapter } from './adapter/ui-adapter.js';
@@ -32,6 +34,7 @@ const errorDownloadBtn = document.getElementById('errorDownloadBtn');
 const resetViewBtn = document.getElementById('resetViewBtn');
 const wireframeBtn = document.getElementById('wireframeBtn');
 const autoRotateBtn = document.getElementById('autoRotateBtn');
+const exportStlBtn = document.getElementById('exportStlBtn');
 const downloadBtn = document.getElementById('downloadBtn');
 const canvas = document.getElementById('canvas');
 
@@ -41,6 +44,50 @@ let resolvedFilename =
 
 fileNameEl.textContent = resolvedFilename;
 fileTypeEl.textContent = resolvedType ? resolvedType.replace('.', '').toUpperCase() : 'UNKNOWN';
+
+// Lazy Web Worker + WASM client (never instantiated until needed)
+let geometryWorker = null;
+let nextWorkerReqId = 1;
+const pendingWorkerReqs = new Map();
+
+function getGeometryWorker() {
+  if (geometryWorker) return geometryWorker;
+  if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') {
+    return null;
+  }
+  const workerUrl = new URL('./geometry-worker.js', import.meta.url);
+  geometryWorker = new Worker(workerUrl, { type: 'module' });
+  geometryWorker.addEventListener('message', (event) => {
+    const { id, ok, result, error } = event.data || {};
+    const pending = pendingWorkerReqs.get(id);
+    if (!pending) return;
+    pendingWorkerReqs.delete(id);
+    if (ok) pending.resolve(result);
+    else pending.reject(new Error(error || 'Geometry worker failed.'));
+  });
+  geometryWorker.addEventListener('error', (event) => {
+    const err = new Error(event.message || 'Geometry worker encountered an error.');
+    for (const pending of pendingWorkerReqs.values()) {
+      pending.reject(err);
+    }
+    pendingWorkerReqs.clear();
+    geometryWorker.terminate();
+    geometryWorker = null;
+  });
+  return geometryWorker;
+}
+
+function callGeometryWorker(op, buffer, transfer = []) {
+  const worker = getGeometryWorker();
+  if (!worker) {
+    return Promise.reject(new Error('WebAssembly Worker is unavailable in this environment.'));
+  }
+  return new Promise((resolve, reject) => {
+    const id = nextWorkerReqId++;
+    pendingWorkerReqs.set(id, { resolve, reject });
+    worker.postMessage({ id, op, buffer }, transfer);
+  });
+}
 
 // Scene setup
 const scene = new THREE.Scene();
@@ -80,6 +127,8 @@ controls.autoRotate = false;
 controls.autoRotateSpeed = 1.5;
 
 let activeModelGroup = null;
+let loadedModelRoot = null;
+let preNormalizeTransform = null; // Preserves true original CAD scale for STL export
 let defaultCameraPos = new THREE.Vector3(3.5, 2.5, 3.5);
 let defaultTarget = new THREE.Vector3(0, 1, 0);
 let wireframeEnabled = false;
@@ -129,7 +178,6 @@ function renderFrame() {
     idleFrames = 0;
     rafId = requestAnimationFrame(renderFrame);
   } else if (idleFrames < 3) {
-    // Allow damping to finish settling cleanly
     idleFrames++;
     rafId = requestAnimationFrame(renderFrame);
   }
@@ -166,13 +214,18 @@ canvas.addEventListener('webglcontextrestored', () => {
 
 /**
  * Normalizes any loaded THREE.Object3D so it scales cleanly to targetSize,
- * centers on X=0, Z=0, and rests flush on the grid plane Y=0.
- * Fixes scaling-before-centering and zero-dimension division-by-zero bugs.
+ * centers on X=0, Z=0, and rests flush on the grid plane Y=0, while recording
+ * the original pre-normalized transform so Export STL preserves true CAD units.
  */
-function normalizeAndMountModel(object, { targetSize = 3.5, byteLength = null } = {}) {
+function normalizeAndMountModel(object, { targetSize = 3.5, byteLength = null, wasmMeta = null } = {}) {
   const wrapper = new THREE.Group();
   wrapper.add(object);
   wrapper.updateMatrixWorld(true);
+
+  preNormalizeTransform = {
+    scale: object.scale.clone(),
+    position: object.position.clone()
+  };
 
   const rawBox = new THREE.Box3().setFromObject(object);
   if (rawBox.isEmpty()) {
@@ -199,7 +252,6 @@ function normalizeAndMountModel(object, { targetSize = 3.5, byteLength = null } 
   object.position.y -= scaledBox.min.y;
   wrapper.updateMatrixWorld(true);
 
-  // Frame camera to fit the normalized bounding sphere cleanly
   const finalBox = new THREE.Box3().setFromObject(wrapper);
   const sphere = finalBox.getBoundingSphere(new THREE.Sphere());
   const radius = Math.max(sphere.radius, 0.5);
@@ -221,7 +273,9 @@ function normalizeAndMountModel(object, { targetSize = 3.5, byteLength = null } 
 
   scene.add(wrapper);
   activeModelGroup = wrapper;
-  updateMeshStats(wrapper, rawSize, byteLength);
+  loadedModelRoot = object;
+  exportStlBtn.classList.remove('hidden');
+  updateMeshStats(wrapper, rawSize, byteLength, wasmMeta);
   requestRender();
 }
 
@@ -250,18 +304,19 @@ function computeMeshCounts(root) {
   return { vertices, triangles };
 }
 
-function updateMeshStats(root, rawSize, byteLength = null) {
+function updateMeshStats(root, rawSize, byteLength = null, wasmMeta = null) {
   const { vertices, triangles } = computeMeshCounts(root);
   const parts = [];
   if (triangles > 0) parts.push(`${triangles.toLocaleString()} tris`);
   if (vertices > 0) parts.push(`${vertices.toLocaleString()} verts`);
   if (rawSize) {
-    parts.push(
-      `${rawSize.x.toFixed(1)} × ${rawSize.y.toFixed(1)} × ${rawSize.z.toFixed(1)}`
-    );
+    parts.push(`${rawSize.x.toFixed(1)} × ${rawSize.y.toFixed(1)} × ${rawSize.z.toFixed(1)}`);
   }
   if (typeof byteLength === 'number') {
     parts.push(formatBytes(byteLength));
+  }
+  if (wasmMeta && typeof wasmMeta.parseMs === 'number') {
+    parts.push(`WASM ${wasmMeta.parseMs < 1 ? '<1' : Math.round(wasmMeta.parseMs)}ms`);
   }
   meshStatsEl.textContent = parts.join(' · ');
 }
@@ -362,7 +417,6 @@ function ensureValidNormals(geometry) {
     geometry.computeVertexNormals();
     return;
   }
-  // Many CAD exporters write (0, 0, 0) in binary STL facet normal fields; recompute if degenerate.
   const sampleCount = Math.min(normalAttr.count, 64);
   const step = Math.max(1, Math.floor(normalAttr.count / sampleCount));
   for (let i = 0; i < normalAttr.count; i += step) {
@@ -374,6 +428,22 @@ function ensureValidNormals(geometry) {
     }
   }
   geometry.computeVertexNormals();
+}
+
+function buildMeshFromWasmBuffers(parsed, color = 0x8b5cf6) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(parsed.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(parsed.normals, 3));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.45,
+    metalness: 0.12,
+    side: THREE.DoubleSide
+  });
+  return new THREE.Mesh(geometry, material);
 }
 
 function parseGltfAsync(loader, buffer, resourcePath) {
@@ -396,7 +466,6 @@ async function loadModel() {
     return;
   }
 
-  // If the declared type is known and not previewable, explain immediately without downloading
   if (resolvedType && !isPreviewableFormat(resolvedType)) {
     showOverlayError(
       `Preview unavailable for ${resolvedType.replace('.', '').toUpperCase()}`,
@@ -411,10 +480,10 @@ async function loadModel() {
   try {
     loadingText.textContent = 'Downloading model...';
     const buffer = await fetchModelBuffer(fileUrl, abortController.signal);
+    const byteLength = buffer.byteLength;
 
-    // Auto-detect format from bytes if type was missing or unrecognized
     if (!resolvedType || !normalizeExtension(resolvedType)) {
-      const sniffed = sniffModelFormat(new Uint8Array(buffer), { totalSize: buffer.byteLength });
+      const sniffed = sniffModelFormat(new Uint8Array(buffer), { totalSize: byteLength });
       if (sniffed) {
         resolvedType = sniffed.format;
         fileTypeEl.textContent = resolvedType.replace('.', '').toUpperCase();
@@ -435,6 +504,7 @@ async function loadModel() {
     loadingText.textContent = 'Parsing 3D geometry...';
 
     let loadedObject = null;
+    let wasmMeta = null;
 
     if (resolvedType === '.glb' || resolvedType === '.gltf') {
       const loader = new THREE.GLTFLoader();
@@ -449,39 +519,66 @@ async function loadModel() {
       if (!loadedObject) {
         throw new Error('glTF file contained no scene.');
       }
+    } else if (resolvedType === '.3mf') {
+      loadingText.textContent = 'Decoding 3MF in WASM worker...';
+      const parsed = await callGeometryWorker('parse-3mf', buffer, [buffer]);
+      loadedObject = buildMeshFromWasmBuffers(parsed, 0x8b5cf6);
+      wasmMeta = parsed;
     } else if (resolvedType === '.stl') {
-      const loader = new THREE.STLLoader();
-      const geometry = loader.parse(buffer);
-      ensureValidNormals(geometry);
-      const hasVertexColors = Boolean(geometry.attributes?.color);
-      const material = new THREE.MeshStandardMaterial({
-        color: hasVertexColors ? 0xffffff : 0x8b5cf6,
-        vertexColors: hasVertexColors,
-        roughness: 0.45,
-        metalness: 0.12,
-        side: THREE.DoubleSide
-      });
-      loadedObject = new THREE.Mesh(geometry, material);
-    } else if (resolvedType === '.obj') {
-      const loader = new THREE.OBJLoader();
-      const text = new TextDecoder('utf-8').decode(buffer);
-      loadedObject = loader.parse(text);
-      loadedObject.traverse((child) => {
-        if (child.isMesh) {
-          ensureValidNormals(child.geometry);
-          if (!child.material || child.material.type === 'MeshPhongMaterial') {
-            child.material = new THREE.MeshStandardMaterial({
-              color: 0xa78bfa,
-              roughness: 0.5,
-              metalness: 0.1,
-              side: THREE.DoubleSide
-            });
-          }
+      try {
+        loadingText.textContent = 'Parsing STL in WASM worker...';
+        const copyForFallback = buffer.byteLength <= 16 * 1024 * 1024 ? buffer.slice(0) : null;
+        try {
+          const parsed = await callGeometryWorker('parse-stl', buffer, [buffer]);
+          loadedObject = buildMeshFromWasmBuffers(parsed, 0x8b5cf6);
+          wasmMeta = parsed;
+        } catch (workerErr) {
+          if (!copyForFallback) throw workerErr;
+          const loader = new THREE.STLLoader();
+          const geometry = loader.parse(copyForFallback);
+          ensureValidNormals(geometry);
+          const hasVertexColors = Boolean(geometry.attributes?.color);
+          const material = new THREE.MeshStandardMaterial({
+            color: hasVertexColors ? 0xffffff : 0x8b5cf6,
+            vertexColors: hasVertexColors,
+            roughness: 0.45,
+            metalness: 0.12,
+            side: THREE.DoubleSide
+          });
+          loadedObject = new THREE.Mesh(geometry, material);
         }
-      });
+      } catch (err) {
+        throw err;
+      }
+    } else if (resolvedType === '.obj') {
+      loadingText.textContent = 'Parsing OBJ in WASM worker...';
+      const copyForFallback = buffer.byteLength <= 16 * 1024 * 1024 ? buffer.slice(0) : null;
+      try {
+        const parsed = await callGeometryWorker('parse-obj', buffer, [buffer]);
+        loadedObject = buildMeshFromWasmBuffers(parsed, 0xa78bfa);
+        wasmMeta = parsed;
+      } catch (workerErr) {
+        if (!copyForFallback) throw workerErr;
+        const loader = new THREE.OBJLoader();
+        const text = new TextDecoder('utf-8').decode(copyForFallback);
+        loadedObject = loader.parse(text);
+        loadedObject.traverse((child) => {
+          if (child.isMesh) {
+            ensureValidNormals(child.geometry);
+            if (!child.material || child.material.type === 'MeshPhongMaterial') {
+              child.material = new THREE.MeshStandardMaterial({
+                color: 0xa78bfa,
+                roughness: 0.5,
+                metalness: 0.1,
+                side: THREE.DoubleSide
+              });
+            }
+          }
+        });
+      }
     }
 
-    normalizeAndMountModel(loadedObject, { byteLength: buffer.byteLength });
+    normalizeAndMountModel(loadedObject, { byteLength, wasmMeta });
     hideOverlays();
   } catch (err) {
     if (err && err.name === 'AbortError') return;
@@ -491,6 +588,118 @@ async function loadModel() {
       err instanceof Error ? err.message : 'An unexpected error occurred while loading the model.',
       { allowDownload: true }
     );
+  }
+}
+
+/**
+ * Extracts world-space triangle positions from the loaded scene at its TRUE original
+ * pre-normalized scale (undoing preview viewport scaling/centering).
+ */
+function extractOriginalTrianglesFloat32() {
+  if (!loadedModelRoot || !preNormalizeTransform) return null;
+
+  const savedScale = loadedModelRoot.scale.clone();
+  const savedPos = loadedModelRoot.position.clone();
+
+  loadedModelRoot.scale.copy(preNormalizeTransform.scale);
+  loadedModelRoot.position.copy(preNormalizeTransform.position);
+  loadedModelRoot.updateMatrixWorld(true);
+
+  let totalTriangles = 0;
+  loadedModelRoot.traverse((child) => {
+    if (!child.isMesh || !child.geometry) return;
+    const pos = child.geometry.attributes?.position;
+    if (!pos) return;
+    totalTriangles += child.geometry.index
+      ? Math.floor(child.geometry.index.count / 3)
+      : Math.floor(pos.count / 3);
+  });
+
+  if (totalTriangles === 0) {
+    loadedModelRoot.scale.copy(savedScale);
+    loadedModelRoot.position.copy(savedPos);
+    loadedModelRoot.updateMatrixWorld(true);
+    return null;
+  }
+
+  const out = new Float32Array(totalTriangles * 9);
+  const v = new THREE.Vector3();
+  let offset = 0;
+
+  loadedModelRoot.traverse((child) => {
+    if (!child.isMesh || !child.geometry) return;
+    const pos = child.geometry.attributes?.position;
+    if (!pos) return;
+    const index = child.geometry.index;
+    const mat = child.matrixWorld;
+
+    if (index) {
+      const count = Math.floor(index.count / 3) * 3;
+      for (let i = 0; i < count; i++) {
+        v.fromBufferAttribute(pos, index.getX(i)).applyMatrix4(mat);
+        out[offset++] = v.x;
+        out[offset++] = v.y;
+        out[offset++] = v.z;
+      }
+    } else {
+      const count = Math.floor(pos.count / 3) * 3;
+      for (let i = 0; i < count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+        out[offset++] = v.x;
+        out[offset++] = v.y;
+        out[offset++] = v.z;
+      }
+    }
+  });
+
+  loadedModelRoot.scale.copy(savedScale);
+  loadedModelRoot.position.copy(savedPos);
+  loadedModelRoot.updateMatrixWorld(true);
+
+  return out;
+}
+
+async function triggerExportStl() {
+  if (!loadedModelRoot) return;
+  const prevLabel = exportStlBtn.textContent;
+  exportStlBtn.disabled = true;
+  exportStlBtn.textContent = 'Exporting...';
+
+  try {
+    const positions = extractOriginalTrianglesFloat32();
+    if (!positions) {
+      throw new Error('No triangle geometry available to export.');
+    }
+
+    const { buffer: stlBuffer } = await callGeometryWorker('export-stl', positions.buffer, [
+      positions.buffer
+    ]);
+
+    const stem = resolvedFilename.replace(/\.[^.]+$/, '') || 'model';
+    const stlName = sanitizeFilename(stem, '.stl');
+
+    const blob = new Blob([stlBuffer], { type: 'model/stl' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = stlName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+
+    exportStlBtn.textContent = 'Exported!';
+    setTimeout(() => {
+      exportStlBtn.textContent = prevLabel;
+      exportStlBtn.disabled = false;
+    }, 1500);
+  } catch (err) {
+    console.error('STL export failed:', err);
+    exportStlBtn.textContent = 'Export Failed';
+    setTimeout(() => {
+      exportStlBtn.textContent = prevLabel;
+      exportStlBtn.disabled = false;
+    }, 1800);
   }
 }
 
@@ -520,6 +729,7 @@ autoRotateBtn.addEventListener('click', () => {
   requestRender();
 });
 
+exportStlBtn.addEventListener('click', triggerExportStl);
 downloadBtn.addEventListener('click', triggerDownload);
 errorDownloadBtn.addEventListener('click', triggerDownload);
 
@@ -533,6 +743,10 @@ window.addEventListener('resize', () => {
 window.addEventListener('beforeunload', () => {
   if (abortController) abortController.abort();
   if (rafId !== null) cancelAnimationFrame(rafId);
+  if (geometryWorker) {
+    geometryWorker.terminate();
+    geometryWorker = null;
+  }
   if (activeModelGroup) {
     scene.remove(activeModelGroup);
     disposeObject(activeModelGroup);
@@ -542,6 +756,5 @@ window.addEventListener('beforeunload', () => {
   renderer.dispose();
 });
 
-// Initial render of grid + start loading
 requestRender();
 loadModel();

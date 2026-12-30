@@ -43,7 +43,7 @@ export const MODEL_FORMATS = Object.freeze([
       'model/3mf',
       'application/vnd.ms-package.3dmanufacturing-3dmodel+xml'
     ]),
-    previewable: false,
+    previewable: true,
     kind: 'zip'
   }),
   Object.freeze({

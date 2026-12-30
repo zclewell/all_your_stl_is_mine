@@ -24,32 +24,36 @@ packages/
 │   ├── chrome/              # Chrome / Edge / Brave MV3 manifest & service worker entrypoint
 │   ├── firefox/             # Firefox MV3 manifest & entrypoint (supports passive `filterResponseData` stream tap)
 │   └── safari/              # Safari Web Extension MV3 manifest & entrypoint
-└── extension-ui/            # Shared Popup, Full-Page Inspector, Three.js 3D Preview, and Shadow DOM viewport overlay
+├── wasm-geometry/           # Lazy-loaded C11 -> WebAssembly geometry parser (STL, OBJ, 3MF) & Binary STL exporter
+└── extension-ui/            # Shared Popup, Full-Page Inspector, Three.js 3D Preview + Worker, and Shadow DOM viewport overlay
 ```
 
 ### Supported Formats
 
-| Format | URL / Header Detection | Deep Scan / Stream Sniffing | Built-in 3D Preview |
-| --- | --- | --- | --- |
-| `.glb` | Yes | Yes (glTF binary v1/v2 header) | Yes |
-| `.gltf` | Yes | Yes (glTF JSON asset structure) | Yes |
-| `.stl` | Yes | Yes (Binary exact-size + ASCII structure) | Yes |
-| `.obj` | Yes | Yes (Wavefront vertex/face directives) | Yes |
-| `.3mf` | Yes | Yes (ZIP local entry & Content_Types check) | Download only |
-| `.fbx` | Yes | Yes (Kaydara binary + ASCII header) | Download only |
-| `.ply` | Yes | Yes (`ply` + `format` header) | Download only |
-| `.usdz` | Yes | Yes (ZIP `.usd`/`.usda`/`.usdc` entry check) | Download only |
+| Format | URL / Header Detection | Deep Scan / Stream Sniffing | Built-in 3D Preview | Export to STL |
+| --- | --- | --- | --- | --- |
+| `.glb` | Yes | Yes (glTF binary v1/v2 header) | Yes (Three.js) | Yes (WASM Worker) |
+| `.gltf` | Yes | Yes (glTF JSON asset structure) | Yes (Three.js) | Yes (WASM Worker) |
+| `.stl` | Yes | Yes (Binary exact-size + ASCII structure) | Yes (WASM Worker) | Yes (WASM Worker) |
+| `.obj` | Yes | Yes (Wavefront vertex/face directives) | Yes (WASM Worker) | Yes (WASM Worker) |
+| `.3mf` | Yes | Yes (ZIP local entry & Content_Types check) | Yes (WASM Worker + native inflate) | Yes (WASM Worker) |
+| `.fbx` | Yes | Yes (Kaydara binary + ASCII header) | Download only | — |
+| `.ply` | Yes | Yes (`ply` + `format` header) | Download only | — |
+| `.usdz` | Yes | Yes (ZIP `.usd`/`.usda`/`.usdc` entry check) | Download only | — |
 
 ## Building & Testing
 
-No `npm install` is required—everything uses Node.js built-ins (Node 20+).
+No `npm install` is required—everything uses Node.js built-ins (Node 20+). A prebuilt `geometry.wasm` binary is committed under `packages/wasm-geometry/dist/`, and can be recompiled from C11 anytime with Clang + `wasm-ld`.
 
 ```bash
-# Run unit and adapter integration tests
+# Run unit, adapter, and WASM geometry tests
 npm test
 
 # Build Chrome, Firefox, and Safari bundles into dist/
 npm run build
+
+# Recompile packages/wasm-geometry/src/geometry.c -> geometry.wasm (requires clang + wasm-ld)
+npm run build:wasm
 
 # Or build a single browser target
 npm run build:chrome
