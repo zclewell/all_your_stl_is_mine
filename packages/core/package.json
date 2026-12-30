@@ -1,0 +1,18 @@
+{
+  "name": "@all-your-stl-is-mine/core",
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Platform-agnostic 3D model network stream auditor, magic-byte sniffer, and model catalog.",
+  "exports": {
+    ".": "./src/index.js",
+    "./formats": "./src/formats.js",
+    "./headers": "./src/headers.js",
+    "./metadata": "./src/metadata.js",
+    "./magic": "./src/magic.js",
+    "./inspector": "./src/inspector.js",
+    "./deep-scanner": "./src/deep-scanner.js",
+    "./catalog": "./src/catalog.js",
+    "./engine": "./src/engine.js",
+    "./viewport": "./src/viewport.js"
+  }
+}
