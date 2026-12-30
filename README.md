@@ -1,67 +1,48 @@
 # All Your STL Are Mine
 
-A cross-browser 3D model network stream auditor with an isolated, zero-dependency processing core. Automatically captures streamed 3D models (`STL`, `OBJ`, `GLB`, `GLTF`, `3MF`, `FBX`, `PLY`, `USDZ`) as you browse and groups them on one page for 3D inspection and download.
+A cross-browser extension and isolated stream-processing core that intercepts 3D models streamed over the network (`STL`, `OBJ`, `GLB`, `GLTF`, `3MF`, `FBX`, `PLY`, `USDZ`) so you can inspect and download them directly from the 3D viewport or from one consolidated page.
 
-## Architecture
+## What It Does
 
-The codebase separates 3D stream processing from browser-specific extension APIs so Chrome, Firefox, Safari, or custom host runtimes (Node proxies, Playwright, Electron, CDP) all share the same core engine:
+- **Network Stream Capture**: Monitors HTTP responses for 3D assets using explicit 3D MIME types, `Content-Disposition` filenames, URL paths and presigned S3/CDN download parameters, and optional **Deep Scan** magic-byte sniffing.
+  - On Chrome and Safari, Deep Scan probes generic binary streams with bounded 2 KB `Range` reads (canceling immediately if a server ignores `Range`).
+  - On Firefox, Deep Scan uses `webRequest.filterResponseData` to sniff the first 2 KB passively in-flight and disconnects without issuing a second request.
+- **In-Viewport Download Button**: Correlates intercepted models by `(tabId, frameId)` to `<model-viewer>` elements or active WebGL `<canvas>` viewports (including embedded iframes) and places a Download / Inspect control directly on the viewport. Only activates in frames where 3D assets are detected.
+- **Consolidated Download Page**: Lists all captured models in the extension popup or expanded full-tab page, grouped by site with format filtering, search, URL copy, and downloads with sanitized filenames.
+- **3D Inspection & Binary STL Export**: Previews `.stl`, `.obj`, `.3mf`, `.glb`, and `.gltf` models using a lazy-loaded WebAssembly Web Worker (for Binary/ASCII STL, OBJ, and `.3mf` parsing) and exports any previewed model to Binary `.stl` at its original dimensions.
 
-```text
-packages/
-├── core/                    # Zero-dependency, browser-agnostic ES module core
-│   └── src/
-│       ├── formats.js       # Supported 3D formats, MIME maps, preview metadata
-│       ├── headers.js       # HTTP header parsing (Content-Type, Content-Disposition, Content-Range)
-│       ├── metadata.js      # Safe URL validation, strict extension parsing, filename sanitization
-│       ├── magic.js         # Binary & text magic-byte sniffing (GLB, glTF, ASCII+Binary STL, OBJ, FBX, PLY, USDZ, 3MF)
-│       ├── inspector.js     # Pure passive response header & stream-sample classification
-│       ├── deep-scanner.js  # Loop-safe streaming Range prober (bounded reads, concurrency cap, negative cache)
-│       ├── catalog.js       # Bounded deduplicated catalog, search/filter/sort, and origin grouping
-│       ├── viewport.js      # Pure 3D viewport scoring & model-to-viewport matching (<model-viewer> & WebGL canvases)
-│       └── engine.js        # AuditEngine orchestrator with MV3-safe hydration, frame tracking & HostAdapter contract
-├── adapters/
-│   ├── webextension/        # Thin cross-browser WebExtension bridge (`browser.*` / `chrome.*`)
-│   ├── chrome/              # Chrome / Edge / Brave MV3 manifest & service worker entrypoint
-│   ├── firefox/             # Firefox MV3 manifest & entrypoint (supports passive `filterResponseData` stream tap)
-│   └── safari/              # Safari Web Extension MV3 manifest & entrypoint
-├── wasm-geometry/           # Lazy-loaded C11 -> WebAssembly geometry parser (STL, OBJ, 3MF) & Binary STL exporter
-└── extension-ui/            # Shared Popup, Full-Page Inspector, Three.js 3D Preview + Worker, and Shadow DOM viewport overlay
-```
+## Supported Formats
 
-### Supported Formats
-
-| Format | URL / Header Detection | Deep Scan / Stream Sniffing | Built-in 3D Preview | Export to STL |
+| Format | Header / URL Detection | Magic-Byte / Stream Sniffing | 3D Preview | Export to Binary STL |
 | --- | --- | --- | --- | --- |
-| `.glb` | Yes | Yes (glTF binary v1/v2 header) | Yes (Three.js) | Yes (WASM Worker) |
-| `.gltf` | Yes | Yes (glTF JSON asset structure) | Yes (Three.js) | Yes (WASM Worker) |
-| `.stl` | Yes | Yes (Binary exact-size + ASCII structure) | Yes (WASM Worker) | Yes (WASM Worker) |
-| `.obj` | Yes | Yes (Wavefront vertex/face directives) | Yes (WASM Worker) | Yes (WASM Worker) |
-| `.3mf` | Yes | Yes (ZIP local entry & Content_Types check) | Yes (WASM Worker + native inflate) | Yes (WASM Worker) |
+| `.stl` | Yes | Yes (Binary exact-size + ASCII) | Yes (WASM Worker) | Yes |
+| `.obj` | Yes | Yes (Wavefront vertex/face headers) | Yes (WASM Worker) | Yes |
+| `.3mf` | Yes | Yes (ZIP `.model` / Content_Types check) | Yes (WASM Worker + native inflate) | Yes |
+| `.glb` | Yes | Yes (glTF binary v1/v2 header) | Yes (Three.js) | Yes |
+| `.gltf` | Yes | Yes (glTF JSON asset structure) | Yes (Three.js) | Yes |
 | `.fbx` | Yes | Yes (Kaydara binary + ASCII header) | Download only | — |
 | `.ply` | Yes | Yes (`ply` + `format` header) | Download only | — |
-| `.usdz` | Yes | Yes (ZIP `.usd`/`.usda`/`.usdc` entry check) | Download only | — |
+| `.usdz` | Yes | Yes (ZIP `.usd`/`.usda`/`.usdc` check) | Download only | — |
 
-## Building & Testing
+## Build & Install
 
-No `npm install` is required—everything uses Node.js built-ins (Node 20+). A prebuilt `geometry.wasm` binary is committed under `packages/wasm-geometry/dist/`, and can be recompiled from C11 anytime with Clang + `wasm-ld`.
+Requires Node.js 20+ (no `npm install` needed). A prebuilt `geometry.wasm` binary is included under `packages/wasm-geometry/dist/`.
 
 ```bash
-# Run unit, adapter, and WASM geometry tests
+# Run unit, browser-adapter, and WASM geometry tests
 npm test
 
-# Build Chrome, Firefox, and Safari bundles into dist/
+# Build ready-to-load bundles into dist/chrome, dist/firefox, and dist/safari
 npm run build
 
-# Recompile packages/wasm-geometry/src/geometry.c -> geometry.wasm (requires clang + wasm-ld)
-npm run build:wasm
-
-# Or build a single browser target
+# Build a single browser target
 npm run build:chrome
 npm run build:firefox
 npm run build:safari
-```
 
-## Installing in Browsers
+# Recompile packages/wasm-geometry/src/geometry.c -> geometry.wasm (requires clang + wasm-ld)
+npm run build:wasm
+```
 
 ### Chrome / Edge / Brave / Arc
 1. Run `npm run build:chrome`.
@@ -73,19 +54,31 @@ npm run build:safari
 2. Open `about:debugging#/runtime/this-firefox`.
 3. Click **Load Temporary Add-on...** and select `dist/firefox/manifest.json`.
 
-> When Deep Scan is enabled on Firefox, the adapter uses `webRequest.filterResponseData` to inspect the first 2 KB of candidate streams passively in-flight and immediately disconnects, avoiding extra `Range` fetches.
-
 ### Safari
 1. Run `npm run build:safari`.
-2. Convert the WebExtension bundle into a Safari App Extension project:
+2. Convert the WebExtension bundle to an Xcode project:
    ```bash
    xcrun safari-web-extension-converter dist/safari
    ```
 3. Build and enable the extension in Xcode and Safari Settings.
 
-## Embedding the Core in Arbitrary Hosts
+## Architecture & Reusing the Core
 
-`@all-your-stl-is-mine/core` has zero browser globals and can be wired into any custom host (Node MITM proxy, DevTools CDP script, Electron, etc.) by implementing a small `HostAdapter`:
+Stream detection, magic-byte sniffing, catalog management, and viewport matching are isolated from browser APIs so Chrome, Firefox, Safari, or custom hosts (Node proxies, Playwright, Electron, CDP) share the same core:
+
+```text
+packages/
+├── core/               # Browser-agnostic ES modules (formats, headers, metadata, magic, inspector, deep-scanner, catalog, viewport, engine)
+├── adapters/
+│   ├── webextension/   # Cross-browser bridge normalizing browser.* and chrome.*
+│   ├── chrome/         # Chrome MV3 manifest & service worker entrypoint
+│   ├── firefox/        # Firefox MV3 manifest & passive filterResponseData entrypoint
+│   └── safari/         # Safari Web Extension MV3 manifest & entrypoint
+├── wasm-geometry/      # Freestanding C11 -> WebAssembly STL/OBJ/3MF parser & Binary STL exporter
+└── extension-ui/       # Shared popup/full-page list, 3D preview + worker, and Shadow DOM viewport overlay
+```
+
+To embed `@all-your-stl-is-mine/core` in a non-extension runtime, supply a minimal `HostAdapter`:
 
 ```js
 import { AuditEngine } from './packages/core/src/index.js';
@@ -105,3 +98,10 @@ const engine = new AuditEngine({
 
 engine.start();
 ```
+
+## Permissions
+
+- `webRequest` + `<all_urls>`: Inspect response headers for 3D model URLs, MIME types, and `Content-Disposition` filenames (plus `webRequestFilterResponse` on Firefox for passive stream sniffing).
+- `storage`: Persist captured model lists and user settings across service worker restarts.
+- `downloads`: Save captured or exported 3D models to disk.
+- `notifications` *(Chrome / Firefox)*: Optional alerts when a 3D model is detected.
