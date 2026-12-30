@@ -13,13 +13,48 @@ const OVERLAY_HOST_ATTR = 'data-aysim-viewport-overlay';
 const OVERLAY_STYLES = `
   :host {
     all: initial;
+    color-scheme: light dark;
+    --md-primary: #5B4BC4;
+    --md-on-primary: #FFFFFF;
+    --md-primary-container: #E5DEFF;
+    --md-on-primary-container: #1A0B63;
+    --md-secondary-container: #E4DFF9;
+    --md-on-secondary-container: #1B192C;
+    --md-surface-container-high: rgba(252, 248, 255, 0.92);
+    --md-surface-container-solid: #FCF8FF;
+    --md-on-surface: #1C1B20;
+    --md-on-surface-variant: #484554;
+    --md-outline-variant: #C9C4D4;
+    --md-error-container: #FFDAD6;
+    --md-on-error-container: #410002;
+    --md-elevation-3: 0 6px 20px 4px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.12);
+    --md-state-hover: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+    --md-motion: cubic-bezier(0.2, 0, 0, 1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :host {
+      --md-primary: #C8BFFF;
+      --md-on-primary: #2D1B87;
+      --md-primary-container: #4332A8;
+      --md-on-primary-container: #E5DEFF;
+      --md-secondary-container: #464459;
+      --md-on-secondary-container: #E4DFF9;
+      --md-surface-container-high: rgba(32, 31, 37, 0.92);
+      --md-surface-container-solid: #201F25;
+      --md-on-surface: #E5E1E9;
+      --md-on-surface-variant: #C9C4D4;
+      --md-outline-variant: #484554;
+      --md-error-container: #93000A;
+      --md-on-error-container: #FFDAD6;
+      --md-elevation-3: 0 8px 24px 4px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.38);
+    }
   }
   .aysim-layer {
     position: fixed;
     inset: 0;
     pointer-events: none;
     z-index: 2147483647;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: 'Roboto', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
   .aysim-anchor {
     position: fixed;
@@ -32,20 +67,19 @@ const OVERLAY_STYLES = `
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    background: rgba(24, 24, 32, 0.88);
-    border: 1px solid rgba(139, 92, 246, 0.55);
-    border-radius: 999px;
+    background: var(--md-surface-container-high);
+    border: 1px solid var(--md-outline-variant);
+    border-radius: 9999px;
     padding: 3px 4px 3px 6px;
-    color: #FFFFFF;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    color: var(--md-on-surface);
+    box-shadow: var(--md-elevation-3);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     user-select: none;
-    transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+    transition: background-color 0.15s var(--md-motion), border-color 0.15s var(--md-motion);
   }
   .aysim-pill:hover {
-    border-color: #A78BFA;
-    background: rgba(24, 24, 32, 0.96);
+    background: var(--md-surface-container-solid);
   }
   .aysim-btn {
     all: unset;
@@ -53,66 +87,66 @@ const OVERLAY_STYLES = `
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 8px;
-    border-radius: 999px;
+    padding: 6px 10px;
+    border-radius: 9999px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
+    letter-spacing: 0.1px;
     line-height: 1;
-    color: #F5F3FF;
+    color: var(--md-on-surface);
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.15s var(--md-motion), color 0.15s var(--md-motion);
   }
   .aysim-btn:hover {
-    background: rgba(139, 92, 246, 0.28);
-    color: #FFFFFF;
+    background: var(--md-state-hover);
   }
   .aysim-btn:focus-visible {
-    outline: 2px solid #A78BFA;
+    outline: 2px solid var(--md-primary);
     outline-offset: 1px;
   }
   .aysim-btn-icon {
-    padding: 5px 6px;
-    color: #C4B5FD;
+    padding: 6px;
+    color: var(--md-primary);
   }
   .aysim-btn-dismiss {
-    padding: 5px 6px;
-    color: #9899B0;
-    font-size: 14px;
+    padding: 6px;
+    color: var(--md-on-surface-variant);
+    font-size: 15px;
   }
   .aysim-btn-dismiss:hover {
-    background: rgba(248, 113, 113, 0.2);
-    color: #FCA5A5;
+    background: var(--md-error-container);
+    color: var(--md-on-error-container);
   }
   .aysim-badge {
     font-size: 10px;
-    font-weight: 700;
+    font-weight: 600;
+    letter-spacing: 0.3px;
     text-transform: uppercase;
-    padding: 2px 5px;
-    border-radius: 4px;
-    background: rgba(139, 92, 246, 0.35);
-    color: #EDE9FE;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
   }
   .aysim-size {
     font-size: 11px;
-    font-weight: 500;
-    color: #B6B7CC;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-on-surface-variant);
   }
   .aysim-menu {
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    width: 280px;
+    width: 288px;
     max-width: calc(100vw - 24px);
-    max-height: 280px;
+    max-height: 288px;
     overflow-y: auto;
-    background: rgba(24, 24, 32, 0.96);
-    border: 1px solid rgba(139, 92, 246, 0.45);
+    background: var(--md-surface-container-solid);
+    border: 1px solid var(--md-outline-variant);
     border-radius: 12px;
-    padding: 6px;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    padding: 8px;
+    box-shadow: var(--md-elevation-3);
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -121,23 +155,23 @@ const OVERLAY_STYLES = `
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 6px 6px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 4px 6px 8px;
+    border-bottom: 1px solid var(--md-outline-variant);
     font-size: 11px;
-    color: #9899B0;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
   }
   .aysim-save-all {
     all: unset;
-    font-size: 11px;
-    font-weight: 600;
-    color: #C4B5FD;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--md-primary);
     cursor: pointer;
-    padding: 2px 6px;
-    border-radius: 5px;
+    padding: 3px 8px;
+    border-radius: 9999px;
   }
   .aysim-save-all:hover {
-    background: rgba(139, 92, 246, 0.25);
-    color: #FFFFFF;
+    background: var(--md-state-hover);
   }
   .aysim-row {
     display: flex;
@@ -145,19 +179,19 @@ const OVERLAY_STYLES = `
     gap: 8px;
     padding: 6px 8px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.03);
+    transition: background-color 0.15s var(--md-motion);
   }
   .aysim-row:hover {
-    background: rgba(139, 92, 246, 0.14);
+    background: var(--md-state-hover);
   }
   .aysim-row-info {
     flex: 1;
     min-width: 0;
   }
   .aysim-row-name {
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
-    color: #FFFFFF;
+    color: var(--md-on-surface);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -167,8 +201,8 @@ const OVERLAY_STYLES = `
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 10px;
-    color: #9899B0;
+    font-size: 11px;
+    color: var(--md-on-surface-variant);
   }
   .aysim-row-actions {
     display: flex;
@@ -178,25 +212,25 @@ const OVERLAY_STYLES = `
   }
   .aysim-mini-btn {
     all: unset;
-    padding: 4px 7px;
-    border-radius: 6px;
+    padding: 5px 10px;
+    border-radius: 9999px;
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
-    color: #DDD6FE;
-    background: rgba(139, 92, 246, 0.22);
+    color: var(--md-on-primary-container);
+    background: var(--md-primary-container);
+    transition: filter 0.15s var(--md-motion), background-color 0.15s var(--md-motion);
   }
   .aysim-mini-btn:hover {
-    background: #8B5CF6;
-    color: #FFFFFF;
+    background: var(--md-primary);
+    color: var(--md-on-primary);
   }
   .aysim-mini-btn.secondary {
-    background: rgba(255, 255, 255, 0.08);
-    color: #D4D4E4;
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
   }
   .aysim-mini-btn.secondary:hover {
-    background: rgba(255, 255, 255, 0.16);
-    color: #FFFFFF;
+    filter: brightness(0.95);
   }
   .aysim-hidden {
     display: none !important;

@@ -89,12 +89,76 @@ function callGeometryWorker(op, buffer, transfer = []) {
   });
 }
 
+// Adaptive Light / Dark 3D Scene Theme (follows browser/system prefers-color-scheme)
+const colorSchemeQuery = window.matchMedia
+  ? window.matchMedia('(prefers-color-scheme: dark)')
+  : null;
+
+const SCENE_THEMES = Object.freeze({
+  light: Object.freeze({
+    bg: 0xf0ecf4,
+    gridCenter: 0x9e99ad,
+    gridLines: 0xd5d0df,
+    hemiSky: 0xffffff,
+    hemiGround: 0xc9c4d4,
+    defaultMesh: 0x5b4bc4
+  }),
+  dark: Object.freeze({
+    bg: 0x131318,
+    gridCenter: 0x524f61,
+    gridLines: 0x2a292f,
+    hemiSky: 0xffffff,
+    hemiGround: 0x3b3b4f,
+    defaultMesh: 0x9e8cff
+  })
+});
+
+function getCurrentSceneTheme() {
+  const isDark = colorSchemeQuery ? colorSchemeQuery.matches : true;
+  return isDark ? SCENE_THEMES.dark : SCENE_THEMES.light;
+}
+
 // Scene setup
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1e1e24);
+let gridHelper = null;
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x3b3b4f, 0.75);
+scene.add(hemiLight);
 
-const gridHelper = new THREE.GridHelper(12, 12, 0x444455, 0x2a2a36);
-scene.add(gridHelper);
+const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
+keyLight.position.set(6, 10, 8);
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0xc4b5fd, 0.35);
+fillLight.position.set(-6, 4, -6);
+scene.add(fillLight);
+
+function applySceneTheme() {
+  const theme = getCurrentSceneTheme();
+  scene.background = new THREE.Color(theme.bg);
+  hemiLight.color.setHex(theme.hemiSky);
+  hemiLight.groundColor.setHex(theme.hemiGround);
+
+  if (gridHelper) {
+    scene.remove(gridHelper);
+    gridHelper.geometry?.dispose();
+    if (Array.isArray(gridHelper.material)) {
+      gridHelper.material.forEach((m) => m.dispose());
+    } else {
+      gridHelper.material?.dispose();
+    }
+  }
+  gridHelper = new THREE.GridHelper(12, 12, theme.gridCenter, theme.gridLines);
+  scene.add(gridHelper);
+
+  if (activeModelGroup) {
+    activeModelGroup.traverse((child) => {
+      if (child.isMesh && child.material?.userData?.aysimAdaptiveTint) {
+        child.material.color.setHex(theme.defaultMesh);
+      }
+    });
+  }
+  requestRender();
+}
 
 const camera = new THREE.PerspectiveCamera(
   50,
@@ -107,17 +171,6 @@ camera.position.set(3.5, 2.5, 3.5);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-
-// Three-point lighting
-scene.add(new THREE.HemisphereLight(0xffffff, 0x3b3b4f, 0.7));
-
-const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
-keyLight.position.set(6, 10, 8);
-scene.add(keyLight);
-
-const fillLight = new THREE.DirectionalLight(0xc4b5fd, 0.35);
-fillLight.position.set(-6, 4, -6);
-scene.add(fillLight);
 
 // Controls
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -430,7 +483,7 @@ function ensureValidNormals(geometry) {
   geometry.computeVertexNormals();
 }
 
-function buildMeshFromWasmBuffers(parsed, color = 0x8b5cf6) {
+function buildMeshFromWasmBuffers(parsed) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(parsed.positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(parsed.normals, 3));
@@ -438,11 +491,12 @@ function buildMeshFromWasmBuffers(parsed, color = 0x8b5cf6) {
   geometry.computeBoundingSphere();
 
   const material = new THREE.MeshStandardMaterial({
-    color,
+    color: getCurrentSceneTheme().defaultMesh,
     roughness: 0.45,
     metalness: 0.12,
     side: THREE.DoubleSide
   });
+  material.userData.aysimAdaptiveTint = true;
   return new THREE.Mesh(geometry, material);
 }
 
@@ -522,40 +576,37 @@ async function loadModel() {
     } else if (resolvedType === '.3mf') {
       loadingText.textContent = 'Decoding 3MF in WASM worker...';
       const parsed = await callGeometryWorker('parse-3mf', buffer, [buffer]);
-      loadedObject = buildMeshFromWasmBuffers(parsed, 0x8b5cf6);
+      loadedObject = buildMeshFromWasmBuffers(parsed);
       wasmMeta = parsed;
     } else if (resolvedType === '.stl') {
+      loadingText.textContent = 'Parsing STL in WASM worker...';
+      const copyForFallback = buffer.byteLength <= 16 * 1024 * 1024 ? buffer.slice(0) : null;
       try {
-        loadingText.textContent = 'Parsing STL in WASM worker...';
-        const copyForFallback = buffer.byteLength <= 16 * 1024 * 1024 ? buffer.slice(0) : null;
-        try {
-          const parsed = await callGeometryWorker('parse-stl', buffer, [buffer]);
-          loadedObject = buildMeshFromWasmBuffers(parsed, 0x8b5cf6);
-          wasmMeta = parsed;
-        } catch (workerErr) {
-          if (!copyForFallback) throw workerErr;
-          const loader = new THREE.STLLoader();
-          const geometry = loader.parse(copyForFallback);
-          ensureValidNormals(geometry);
-          const hasVertexColors = Boolean(geometry.attributes?.color);
-          const material = new THREE.MeshStandardMaterial({
-            color: hasVertexColors ? 0xffffff : 0x8b5cf6,
-            vertexColors: hasVertexColors,
-            roughness: 0.45,
-            metalness: 0.12,
-            side: THREE.DoubleSide
-          });
-          loadedObject = new THREE.Mesh(geometry, material);
-        }
-      } catch (err) {
-        throw err;
+        const parsed = await callGeometryWorker('parse-stl', buffer, [buffer]);
+        loadedObject = buildMeshFromWasmBuffers(parsed);
+        wasmMeta = parsed;
+      } catch (workerErr) {
+        if (!copyForFallback) throw workerErr;
+        const loader = new THREE.STLLoader();
+        const geometry = loader.parse(copyForFallback);
+        ensureValidNormals(geometry);
+        const hasVertexColors = Boolean(geometry.attributes?.color);
+        const material = new THREE.MeshStandardMaterial({
+          color: hasVertexColors ? 0xffffff : getCurrentSceneTheme().defaultMesh,
+          vertexColors: hasVertexColors,
+          roughness: 0.45,
+          metalness: 0.12,
+          side: THREE.DoubleSide
+        });
+        if (!hasVertexColors) material.userData.aysimAdaptiveTint = true;
+        loadedObject = new THREE.Mesh(geometry, material);
       }
     } else if (resolvedType === '.obj') {
       loadingText.textContent = 'Parsing OBJ in WASM worker...';
       const copyForFallback = buffer.byteLength <= 16 * 1024 * 1024 ? buffer.slice(0) : null;
       try {
         const parsed = await callGeometryWorker('parse-obj', buffer, [buffer]);
-        loadedObject = buildMeshFromWasmBuffers(parsed, 0xa78bfa);
+        loadedObject = buildMeshFromWasmBuffers(parsed);
         wasmMeta = parsed;
       } catch (workerErr) {
         if (!copyForFallback) throw workerErr;
@@ -566,12 +617,14 @@ async function loadModel() {
           if (child.isMesh) {
             ensureValidNormals(child.geometry);
             if (!child.material || child.material.type === 'MeshPhongMaterial') {
-              child.material = new THREE.MeshStandardMaterial({
-                color: 0xa78bfa,
+              const mat = new THREE.MeshStandardMaterial({
+                color: getCurrentSceneTheme().defaultMesh,
                 roughness: 0.5,
                 metalness: 0.1,
                 side: THREE.DoubleSide
               });
+              mat.userData.aysimAdaptiveTint = true;
+              child.material = mat;
             }
           }
         });
@@ -756,5 +809,9 @@ window.addEventListener('beforeunload', () => {
   renderer.dispose();
 });
 
-requestRender();
+if (colorSchemeQuery) {
+  colorSchemeQuery.addEventListener('change', applySceneTheme);
+}
+
+applySceneTheme();
 loadModel();
